@@ -1,16 +1,19 @@
 _G = _G or getfenv(0)
 local L = Tmog.L
 
--- default config values
-TmogConfig = {
-	collected = true,
-	notCollected = true,
-	onlyUsable = false,
-	ignoreLevel = false,
-	locked = false,
-	debug = false,
-	buttonX = 760,
-	buttonY = 600,
+Tmog.SOURCE_CRAFTED = 1
+Tmog.SOURCE_DROP = 2
+Tmog.SOURCE_QUEST = 4
+Tmog.SOURCE_VENDOR = 8
+Tmog.SOURCE_DONATION = 16
+Tmog.SOURCE_ALL = Tmog.SOURCE_CRAFTED + Tmog.SOURCE_DROP + Tmog.SOURCE_QUEST + Tmog.SOURCE_VENDOR + Tmog.SOURCE_DONATION
+
+Tmog.ItemSourceInfo = {
+    { Tmog.SOURCE_CRAFTED, L["Crafted"], },
+    { Tmog.SOURCE_DROP, L["Drop"], },
+    { Tmog.SOURCE_QUEST, L["Quest"], },
+    { Tmog.SOURCE_VENDOR, L["Vendor"], },
+    { Tmog.SOURCE_DONATION, L["Donation"], },
 }
 
 Tmog.version = GetAddOnMetadata("Tmog", "Version")
@@ -18,15 +21,23 @@ Tmog.maxColumns = 5
 Tmog.maxRows = 3
 Tmog.itemsPerPage = Tmog.maxColumns * Tmog.maxRows
 
-Tmog.defaultRotation = 0.3
+Tmog.modelDefaultRotation = 0.3
+Tmog.modelSequence = 66 -- used to pause model animations
 Tmog.modelsDressedPerFrame = 2
 
 local _, class = UnitClass("player")
 local _, race = UnitRace("player")
+race = string.lower(race)
 Tmog.canDualWeild = class == "WARRIOR" or class == "HUNTER" or class == "ROGUE"
 Tmog.playerClass = class
-Tmog.playerRace = string.lower(race)
+Tmog.playerRace = race
 Tmog.playerSex = UnitSex("player") - 1    -- 1 - male, 2 - female
+local RaceBits = { human = 1, orc = 2, dwarf = 4, nightelf = 8, scourge = 16, tauren = 32, gnome = 64, troll = 128, goblin = 256, bloodelf = 512 }
+local ClassBits = { WARRIOR = 1, PALADIN = 2, HUNTER = 4, ROGUE = 8, PRIEST = 16, SHAMAN = 64, MAGE = 128, WARLOCK = 256, DRUID = 1024 }
+local RaceFactionTemplateIDs = { human = 1, orc = 2, dwarf = 3, nightelf = 4, scourge = 5, tauren = 6, gnome = 115, troll = 116, goblin = 1609, bloodelf = 1610 }
+Tmog.playerRaceBit = RaceBits[Tmog.playerRace]
+Tmog.playerClassBit = ClassBits[Tmog.playerClass]
+Tmog.playerFactionTemplate = Tmog.FactionTemplate[RaceFactionTemplateIDs[race]]
 
 Tmog.OrderDress = { 1, 3, 4, 5, 6, 7, 8, 9, 10, 15, 18, 16, 17, 19 }    -- for dressing models inside addon
 Tmog.OrderLink = { 1, 3, 15, 5, 4, 19, 9, 10, 6, 7, 8, 16, 17, 18 }     -- for creating and decoding outfit links
@@ -114,7 +125,24 @@ Tmog.InventoryTypeToSlot = {
 	["INVTYPE_BODY"] = 4,
 }
 
-Tmog.classEquipTable = {
+Tmog.SlotAllowedInvTypes = {
+	[1] = { ["INVTYPE_HEAD"] = true },
+	[3] = { ["INVTYPE_SHOULDER"] = true },
+	[4] = { ["INVTYPE_BODY"] = true },
+	[5] = { ["INVTYPE_CHEST"] = true, ["INVTYPE_ROBE"] = true },
+	[6] = { ["INVTYPE_WAIST"] = true },
+	[7] = { ["INVTYPE_LEGS"] = true },
+	[8] = { ["INVTYPE_FEET"] = true },
+	[9] = { ["INVTYPE_WRIST"] = true },
+	[10] = { ["INVTYPE_HAND"] = true },
+	[15] = { ["INVTYPE_CLOAK"] = true },
+	[16] = { ["INVTYPE_WEAPONMAINHAND"] = true, ["INVTYPE_2HWEAPON"] = true, ["INVTYPE_WEAPON"] = true },
+	[17] = { ["INVTYPE_WEAPONOFFHAND"] = true, ["INVTYPE_HOLDABLE"] = true, ["INVTYPE_SHIELD"] = true, ["INVTYPE_WEAPON"] = true },
+	[18] = { ["INVTYPE_RANGED"] = true, ["INVTYPE_RANGEDRIGHT"] = true },
+	[19] = { ["INVTYPE_TABARD"] = true },
+}
+
+Tmog.ClassItemTypes = {
 	DRUID = {
 		[L["Cloth"]] = true,
 		[L["Leather"]] = true,
@@ -232,53 +260,21 @@ Tmog.classEquipTable = {
 	}
 }
 
-Tmog.dropdownTypes = {
-	default = {
-		L["Cloth"],
-		L["Leather"],
-		L["Mail"],
-		L["Plate"],
-	},
-	misc = {
-		L["Cloth"],
-		L["Leather"],
-		L["Mail"],
-		L["Plate"],
-		L["Miscellaneous"],
-	},
-	back = {
-		L["Cloth"],
-	},
-	shirt = {
-		L["Miscellaneous"],
-	},
-	mh = {
-		L["Daggers"],
-		L["One-Handed Axes"],
-		L["One-Handed Swords"],
-		L["One-Handed Maces"],
-		L["Fist Weapons"],
-		L["Polearms"],
-		L["Staves"],
-		L["Two-Handed Axes"],
-		L["Two-Handed Swords"],
-		L["Two-Handed Maces"],
-	},
-	oh = {
-		L["Daggers"],
-		L["One-Handed Axes"],
-		L["One-Handed Swords"],
-		L["One-Handed Maces"],
-		L["Fist Weapons"],
-		L["Miscellaneous"],
-		L["Shields"],
-	},
-	ranged = {
-		L["Bows"],
-		L["Guns"],
-		L["Crossbows"],
-		L["Wands"],
-	},
+Tmog.InventorySlotItemTypes = {
+    [1] = { L["Cloth"],L["Leather"],L["Mail"],L["Plate"],L["Miscellaneous"] },
+    [3] = { L["Cloth"],L["Leather"],L["Mail"],L["Plate"] },
+    [4] = { L["Miscellaneous"] },
+    [5] = { L["Cloth"],L["Leather"],L["Mail"],L["Plate"],L["Miscellaneous"] },
+    [6] = { L["Cloth"],L["Leather"],L["Mail"],L["Plate"] },
+    [7] = { L["Cloth"],L["Leather"],L["Mail"],L["Plate"] },
+    [8] = { L["Cloth"],L["Leather"],L["Mail"],L["Plate"],L["Miscellaneous"] },
+    [9] = { L["Cloth"],L["Leather"],L["Mail"],L["Plate"] },
+    [10] = { L["Cloth"],L["Leather"],L["Mail"],L["Plate"] },
+    [15] = { L["Cloth"] },
+    [16] = { L["Daggers"],L["One-Handed Axes"],L["One-Handed Swords"],L["One-Handed Maces"],L["Fist Weapons"],L["Polearms"],L["Staves"],L["Two-Handed Axes"],L["Two-Handed Swords"],L["Two-Handed Maces"] },
+    [17] = { L["Daggers"],L["One-Handed Axes"],L["One-Handed Swords"],L["One-Handed Maces"],L["Fist Weapons"],L["Miscellaneous"],L["Shields"],},
+    [18] = { L["Bows"],L["Guns"],L["Crossbows"],L["Wands"] },
+    [19] = { L["Miscellaneous"] },
 }
 
 Tmog.Positions = {}
@@ -329,7 +325,7 @@ Tmog.Positions["INVTYPE_HEAD"] = {
 	nightelf = { { 13.20, -0.08, -3.95, 0.65 }, { 12.30, -0.09, -3.42, 0.57 }, },
 	human = { { 9.10, -0.05, -3.20, 0.61 }, { 7.70, 0.21, -2.99, 0.61 }, },
 	troll = { { 11.10, -0.22, -2.67, 0.25 }, { 11.50, 0.13, -2.92, 0.40 }, },
-	goblin = { { 6.20, -0.16, -1.42, 0.61 }, { 7.00, 0.09, -1.52, 0.61 }, },
+	goblin = { { 5.80, -0.16, -1.20, 0.61 }, { 7.00, 0.12, -1.22, 0.61 }, },
 }
 Tmog.Positions["INVTYPE_SHOULDER"] = {
 	bloodelf = { { 9.00, 0.58, -3.01, 1.24 }, { 9.20, 0.83, -2.35, 0.42 }, },
@@ -505,4 +501,61 @@ Tmog.Positions["INVTYPE_BODY"] = Tmog.Positions["INVTYPE_CHEST"]
 Tmog.Positions["INVTYPE_WEAPON"] = Tmog.Positions["INVTYPE_WEAPONMAINHAND"]
 Tmog.Positions["INVTYPE_2HWEAPON"] = Tmog.Positions["INVTYPE_WEAPONMAINHAND"]
 
-Tmog.PositionsOutfit = { 1.50, 0.00, -0.20, 0.30 }
+Tmog.PositionsOutfit = { 1.50, 0.00, -0.20, Tmog.modelDefaultRotation }
+
+Tmog.Factions = {
+    [10] = L["Draenei Exiles"],
+    [21] = L["Booty Bay"],
+    [47] = L["Ironforge"],
+    [54] = L["Gnomeregan Exiles"],
+    [59] = L["Thorium Brotherhood"],
+    [61] = L["Dalaran"],
+    [67] = L["Horde"],
+    [68] = L["Undercity"],
+    [69] = L["Darnassus"],
+    [70] = L["Syndicate"],
+    [72] = L["Stormwind"],
+    [76] = L["Orgrimmar"],
+    [81] = L["Thunder Bluff"],
+    [87] = L["Bloodsail Buccaneers"],
+    [92] = L["Gelkis Clan Centaur"],
+    [93] = L["Magram Clan Centaur"],
+    [108] = L["Theramore"],
+    [169] = L["Steamwheedle Cartel"],
+    [269] = L["Silvermoon Remnant"],
+    [270] = L["Zandalar Tribe"],
+    [349] = L["Ravenholdt"],
+    [369] = L["Gadgetzan"],
+    [469] = L["Alliance"],
+    [470] = L["Ratchet"],
+    [471] = L["Wildhammer Clan"],
+    [509] = L["The League of Arathor"],
+    [510] = L["The Defilers"],
+    [529] = L["Argent Dawn"],
+    [530] = L["Darkspear Trolls"],
+    [576] = L["Timbermaw Hold"],
+    [577] = L["Everlook"],
+    [589] = L["Wintersaber Trainers"],
+    [609] = L["Cenarion Circle"],
+    [629] = L["Shatterspear Trolls"],
+    [630] = L["Ravasaur Trainers"],
+    [709] = L["Battleground Neutral"],
+    [729] = L["Frostwolf Clan"],
+    [730] = L["Stormpike Guard"],
+    [749] = L["Hydraxian Waterlords"],
+    [789] = L["Moro'gai"],
+    [809] = L["Shen'dralar"],
+    [889] = L["Warsong Outriders"],
+    [890] = L["Silverwing Sentinels"],
+    [891] = L["Alliance Forces"],
+    [892] = L["Horde Forces"],
+    [893] = L["Revantusk Trolls"],
+    [909] = L["Darkmoon Faire"],
+    [910] = L["Brood of Nozdormu"],
+    [1001] = L["Durotar Labor Union"],
+    [1007] = L["Wardens of Time"],
+    [1008] = L["Steamwheedle Blood Ring"],
+    [1011] = L["Kul Tiras"],
+    [1012] = L["Stonemaul Tribe"],
+    [1014] = L["Earthen Ring"],
+}

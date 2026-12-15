@@ -122,6 +122,9 @@
                     <OnLeave>
                         Tmog.PreviewButton_OnLeave(this)
                     </OnLeave>
+                    <OnUpdate>
+                        Tmog.PreviewButton_OnUpdate(this, arg1)
+                    </OnUpdate>
                 </Scripts>
             </Button>
             <DressUpModel name="$parentItemModel" scale="4.0">
@@ -131,11 +134,11 @@
                 </Anchors>
                 <Scripts>
                     <OnLoad>
-                        this:SetSequence(99)
+                        this:SetSequence(Tmog.modelSequence)
                         this.items = {}
                     </OnLoad>
                     <OnUpdateModel>
-                        this:SetSequenceTime(99, 0)
+                        this:SetSequenceTime(Tmog.modelSequence, 0)
                     </OnUpdateModel>
                     <OnMouseWheel/>
                 </Scripts>

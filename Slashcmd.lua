@@ -105,8 +105,8 @@ SlashCmdList["TMOG"] = function(cmd)
 		TmogButton:SetPoint("CENTER", UIParent, "BOTTOMLEFT", TmogConfig.buttonX, TmogConfig.buttonY)
 
 	elseif string.find(cmd, "wipe$") then
-		for k, v in pairs(TMOG_CACHE) do
-			for k2, v2 in pairs(v) do TMOG_CACHE[k][k2] = nil end
+		for slot in pairs(TMOG_CACHE) do
+			Tmog.wipe(TMOG_CACHE[slot])
 		end
 		Tmog.print(L["collection has been reset"])
 

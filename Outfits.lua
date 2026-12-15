@@ -289,10 +289,11 @@ function SetItemRef(link, text, button)
 end
 
 function Tmog.OutfitOptionsDropDown_Initialize()
-	if not UIDROPDOWNMENU_MENU_VALUE then return end
-	if not Tmog.PreviewFrames[UIDROPDOWNMENU_MENU_VALUE] then return end
+	local id = tonumber(UIDROPDOWNMENU_MENU_VALUE)
+	local frame = id and Tmog.PreviewFrames[id]
+	if not frame then return end
 
-	local outfit = Tmog.PreviewFrames[UIDROPDOWNMENU_MENU_VALUE].name
+	local outfit = frame.name
 	local info = UIDropDownMenu_CreateInfo()
 	info.text = outfit
 	info.isTitle = true
@@ -349,7 +350,7 @@ function Tmog.OutfitsDropDown_Initialize()
 		for slot, itemID in pairs(outfitData) do
 			if type(itemID) == "number" then
 				slotName = Tmog.InventorySlotToString[slot]
-				local itemName, itemQuality, itemTexture = Tmog.CacheItem(itemID)
+				local itemName, itemQuality = Tmog.CacheItem(itemID)
 				if itemName and slotName then
 					local _, _, _, color = GetItemQualityColor(itemQuality)
 					tooltipText = tooltipText..NORMAL..slotName..":|r "..color.. itemName.."|r\n"

@@ -46,7 +46,7 @@ function Tmog.OnLoad(self)
 	self.queueIDs = {}
 
 	for _, slot in pairs(Tmog.InventorySlots) do
-		local types = Tmog.GetTypesForSlot(slot)
+		local types = Tmog.InventorySlotItemTypes[slot]
 		Tmog.PagesMemory[slot] = {}
 		Tmog.StatusSlotsLookup[slot] = true
 		Tmog.SlotTypesMemory[slot] = types[1]
@@ -87,13 +87,30 @@ function Tmog.OnEvent(self, event, arg1, arg2, arg3, arg4)
 	if event == "ADDON_LOADED" then
 		if arg1 ~= "Tmog" then return end
 		Tmog.debugprint(event)
-		self:UnregisterEvent("ADDON_LOADED")
+		self:UnregisterEvent(event)
 
 		-- Saved Variables
-		TMOG_CACHE = TMOG_CACHE or {}
+        if type(TmogConfig) ~= "table" then
+            -- default config values
+            TmogConfig = {
+                collected = true,
+                notCollected = true,
+                onlyUsable = false,
+                ignoreLevel = false,
+                source = Tmog.SOURCE_ALL,
+                locked = false,
+                debug = false,
+                buttonX = 760,
+                buttonY = 600,
+            }
+        end
+        if type(TmogConfig.source) ~= "number" then TmogConfig.source = Tmog.SOURCE_ALL end
+        if type(TMOG_TRANSMOG_STATUS) ~= "table" then TMOG_TRANSMOG_STATUS = {} end
+        if type(TMOG_CACHE) ~= "table" then TMOG_CACHE = {} end
 		for _, slot in pairs(Tmog.InventorySlots) do
 			if not TMOG_CACHE[slot] then TMOG_CACHE[slot] = {} end
 		end
+
 		-- convert old style variables
 		for k, v in pairs(TMOG_CACHE) do
 			for k2, v2 in pairs(v) do if v2 ~= 1 then TMOG_CACHE[k][k2] = 1 end end
@@ -102,7 +119,7 @@ function Tmog.OnEvent(self, event, arg1, arg2, arg3, arg4)
 		if TMOG_POSITION ~= nil then
 			TmogConfig.buttonX, TmogConfig.buttonY = TMOG_POSITION[1], TMOG_POSITION[2]
 		end
-		TMOG_PLAYER_OUTFITS = TMOG_PLAYER_OUTFITS or {}
+		if type(TMOG_PLAYER_OUTFITS) ~= "table" then TMOG_PLAYER_OUTFITS = {} end
 		for k in pairs(TMOG_PLAYER_OUTFITS) do
 			if type(k) == "string" then
 				local new = {}
@@ -114,11 +131,11 @@ function Tmog.OnEvent(self, event, arg1, arg2, arg3, arg4)
 				break
 			end
 		end
-		TMOG_TRANSMOG_STATUS = TMOG_TRANSMOG_STATUS or {}
 
 		UIDropDownMenu_Initialize(TmogFrameTypeDropDown, Tmog.TypeDropDown_Initialize)
 		UIDropDownMenu_Initialize(TmogFrameOutfitOptionsDropDown, Tmog.OutfitOptionsDropDown_Initialize, "MENU")
 		UIDropDownMenu_Initialize(TmogFrameOutfitsDropDown, Tmog.OutfitsDropDown_Initialize)
+		UIDropDownMenu_Initialize(TmogFrameFiltersDropDown, Tmog.FiltersDropDown_Initialize, "MENU")
 		UIDropDownMenu_SetWidth(140, TmogFrameTypeDropDown)
 		UIDropDownMenu_SetWidth(130, TmogFrameOutfitsDropDown)
 
@@ -152,19 +169,7 @@ function Tmog.OnEvent(self, event, arg1, arg2, arg3, arg4)
 		for slot in pairs(TMOG_CACHE) do
 			local link = GetInventoryItemLink("player", slot)
 			if link then
-				local itemID = Tmog.IDFromLink(link)
-				if itemID then
-					Tmog.CacheItem(itemID)
-					TMOG_CACHE[slot][itemID] = 1
-					-- check if it shares appearance with other items and add those if it does
-					local displayGroup = Tmog.ItemDisplayGroup[itemID]
-					if displayGroup then
-						for _, id in pairs(Tmog.DisplayGroups[displayGroup]) do
-							Tmog.CacheItem(id)
-							TMOG_CACHE[slot][id] = 1
-						end
-					end
-				end
+				Tmog.CollectAppearance(link)
 			end
 		end
 
@@ -191,35 +196,11 @@ function Tmog.OnEvent(self, event, arg1, arg2, arg3, arg4)
 		if availableTransmogs then
 			local slot = tonumber(availableSlot)
 			for itemID in string.gfind(availableTransmogs, "%d+") do
-				itemID = tonumber(itemID)
-				Tmog.CacheItem(itemID)
-				TMOG_CACHE[slot][itemID] = 1
-				-- check if it shares appearance with other items and add those if it does
-				local displayGroup = Tmog.ItemDisplayGroup[itemID]
-				if displayGroup then
-					for _, id in pairs(Tmog.DisplayGroups[displayGroup]) do
-						Tmog.CacheItem(id)
-						TMOG_CACHE[slot][id] = 1
-					end
-				end
+				Tmog.CollectAppearance(itemID, slot)
 			end
 
 		elseif newTransmog then
-			local itemID = tonumber(newTransmog)
-			local slot = Tmog.InventorySlotFromItemID(itemID)
-
-			if not (slot and itemID) then return end
-
-			Tmog.CacheItem(itemID)
-			TMOG_CACHE[slot][itemID] = 1
-			-- check if it shares appearance with other items and add those if it does
-			local displayGroup = Tmog.ItemDisplayGroup[itemID]
-			if displayGroup then
-				for _, id in pairs(Tmog.DisplayGroups[displayGroup]) do
-					Tmog.CacheItem(id)
-					TMOG_CACHE[slot][id] = 1
-				end
-			end
+			Tmog.CollectAppearance(newTransmog)
 
 		elseif transmogStatus then
 			if not TMOG_TRANSMOG_STATUS then TMOG_TRANSMOG_STATUS = {} end
@@ -333,7 +314,7 @@ end
 function Tmog.ResetPosition()
 	local model = TmogFrame.model
 	model:SetPosition(0, 0, 0)
-	model:SetFacing(Tmog.defaultRotation)
+	model:SetFacing(Tmog.modelDefaultRotation)
 	model.z, model.x, model.y = model:GetPosition()
 end
 
@@ -374,7 +355,7 @@ end
 
 function Tmog.PlayerModel_OnLoad(self)
 	self.z, self.x, self.y = 0, 0, 0
-	self:SetFacing(Tmog.defaultRotation)
+	self:SetFacing(Tmog.modelDefaultRotation)
 	self:SetLight(unpack(Tmog.Light.playerModel))
 	if self.SetKeepModelOnHide then self:SetKeepModelOnHide(true) end
 	if self.SetAutoDress then self:SetAutoDress(false) end
@@ -415,15 +396,15 @@ function Tmog.SelectType(type)
 	Tmog.currentType = type
 	Tmog.currentPage = 1
 	Tmog.UpdatePreviewsData()
-	if Tmog.currentSlot and Tmog.currentType and Tmog.PagesMemory[Tmog.currentSlot][Tmog.currentType] then
+    local page = Tmog.PagesMemory[Tmog.currentSlot][Tmog.currentType]
+	if Tmog.currentSlot and Tmog.currentType and page then
 		Tmog.SlotTypesMemory[Tmog.currentSlot] = type
 		if Tmog.LinkedSlots[Tmog.currentSlot] then
 			for slot in pairs(Tmog.SlotTypesMemory) do
-				local types = Tmog.GetTypesForSlot(slot)
-				if Tmog.LinkedSlots[slot] and Tmog.contains(types, type) then Tmog.SlotTypesMemory[slot] = type end
+				if Tmog.LinkedSlots[slot] and Tmog.contains(Tmog.GetTypesForSlot(slot), type) then Tmog.SlotTypesMemory[slot] = type end
 			end
 		end
-		Tmog.GoToPage(Tmog.PagesMemory[Tmog.currentSlot][Tmog.currentType])
+		Tmog.GoToPage(page)
 	else
 		Tmog.UpdatePreviews()
 	end
@@ -524,7 +505,7 @@ function Tmog.UpdatePreviews()
 			local z = positionInfo[1] or 0
 			local x = positionInfo[2] or 0
 			local y = positionInfo[3] or 0
-			local f = positionInfo[4] or Tmog.defaultRotation
+			local f = positionInfo[4] or Tmog.modelDefaultRotation
 			local offset = Tmog.offset or 0
 			z = z + (offset * z)/2
 			x = x + (offset * x)/2
@@ -535,7 +516,7 @@ function Tmog.UpdatePreviews()
 			model:SetPosition(0, 0, 0)
 			model:SetUnit("player")
 			model:Undress()
-			for _ = table.getn(model.items), 1, -1 do table.remove(model.items) end
+			Tmog.wipe(model.items)
 			table.insert(model.items, itemID)
 			if invType == "INVTYPE_CHEST" or invType == "INVTYPE_ROBE" or invType == "INVTYPE_TABARD" or invType == "INVTYPE_BODY" or invType == "INVTYPE_CLOAK" or invType == "INVTYPE_WAIST" or invType == "INVTYPE_LEGS" then
 				table.insert(model.items, 18421) -- evil hack to hide long beard and hair
@@ -648,7 +629,7 @@ function Tmog.UpdatePreviews()
 			local z = positionInfo[1] or 0
 			local x = positionInfo[2] or 0
 			local y = positionInfo[3] or 0
-			local f = positionInfo[4] or Tmog.defaultRotation
+			local f = positionInfo[4] or Tmog.modelDefaultRotation
 			local model = frame.model
 			model:SetPosition(0, 0, 0)
 			model:SetUnit("player")
@@ -659,7 +640,7 @@ function Tmog.UpdatePreviews()
 			model.z, model.x, model.y = z, x, y
 
 			local collectedAll = true
-			for _ = table.getn(model.items), 1, -1 do table.remove(model.items) end
+			Tmog.wipe(model.items)
 			for _, slot in ipairs(Tmog.OrderDress) do
 				local itemID = outfitData[slot]
 				if itemID then
@@ -845,16 +826,22 @@ function Tmog.PlayerSlot_OnClick(self, button)
 			Tmog.currentPage = 1
 		end
 		UIDropDownMenu_SetText(Tmog.currentType, TmogFrameTypeDropDown)
-		Tmog.UpdatePreviewsData()
+
 		Tmog.HideBorders()
 		self.borderFull:Show()
-		if table.getn(Tmog.GetTypesForSlot(slot)) > 1 then
-			TmogFrameTypeDropDown:Show()
-		else
-			TmogFrameTypeDropDown:Hide()
-		end
 		TmogFrameFiltersButton:Show()
-		Tmog.UpdatePreviews()
+        local types = Tmog.GetTypesForSlot(slot)
+        if Tmog.contains(types, Tmog.currentType) then
+            Tmog.SelectType(Tmog.currentType)
+        else
+            Tmog.SelectType(types[1])
+        end
+        if table.getn(types) > 1 then
+            TmogFrameTypeDropDown:Show()
+        else
+            TmogFrameTypeDropDown:Hide()
+        end
+
 		PlaySound("igCreatureAggroSelect")
 	end
 end
@@ -897,7 +884,14 @@ function Tmog.PlayerSlot_OnEnter(self)
 			TmogTooltip:AddLine(PINK..L["Not collected"].."|r")
 		end
 		TmogTooltip:AddLine(" ")
-		TmogTooltip:AddLine("ItemID: "..itemID, NORMAL_FONT_COLOR.r, NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b)
+        local src = Tmog.GetItemSourceString(itemID)
+        local text
+        if src ~= "" then
+            text = string.format("ItemID: %d %s(%s)|r", itemID, GREY, Tmog.GetItemSourceString(itemID))
+        else
+            text = string.format("ItemID: %d", itemID)
+        end
+        TmogTooltip:AddLine(text, NORMAL_FONT_COLOR.r, NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b)
 	else
 		TmogTooltip:SetText(Tmog.InventorySlotToString[slot])
 	end
@@ -950,7 +944,7 @@ function Tmog.SharedItem_OnEnter(self)
 	if numLines > 0 then
 		local lastLine = _G["TmogTooltipTextLeft"..numLines]
 		if lastLine:GetText() then
-			lastLine:SetText(lastLine:GetText().."\n\n"..NORMAL.."ItemID: "..itemID.."|r")
+			lastLine:SetText(string.format("%s\n\n%sItemID: %d|r %s(%s)|r", lastLine:GetText(), NORMAL, itemID, GREY, Tmog.GetItemSourceString(itemID)))
 		end
 	end
 
@@ -964,7 +958,7 @@ function Tmog.SharedItem_OnLeave(self)
 end
 
 function Tmog.LinkItem(itemID)
-	local itemName, itemQuality, itemTexture = Tmog.CacheItem(itemID)
+	local itemName, itemQuality = Tmog.CacheItem(itemID)
 	if not itemName then return end
 
 	local _, _, _, color = GetItemQualityColor(itemQuality)
@@ -1040,6 +1034,7 @@ function Tmog.PreviewButton_OnLoad(self)
 	local frameName = self:GetName()
 	self.border = _G[frameName.."Border"]
 	self.check = _G[frameName.."Check"]
+    self.elapsed = 0
 end
 
 function Tmog.PreviewButton_OnMouseDown(self, button)
@@ -1116,21 +1111,21 @@ function Tmog.PreviewButton_OnClick(self, button)
 			return
 		end
 
-		for i = table.getn(SharedItems), 1, -1 do table.remove(SharedItems, i) end
+		Tmog.wipe(SharedItems)
 		local displayGroup = Tmog.ItemDisplayGroup[itemID]
 		if displayGroup then
 			for _, id in pairs(Tmog.DisplayGroups[displayGroup]) do
 				local itemName, itemQuality, itemTexture = Tmog.CacheItem(id)
 				if itemName and id ~= itemID then
 					local r, g, b = GetItemQualityColor(itemQuality)
-					if not (TmogConfig.onlyUsable and not Tmog.IsUsableItem(id)) then
+					if (not TmogConfig.onlyUsable or Tmog.IsUsableItem(id)) and bit.band(TmogConfig.source, Tmog.GetItemSource(id)) ~= 0 then
 						table.insert(SharedItems, { name = itemName, itemID = id, r = r, g = g, b = b, tex = itemTexture })
 					end
 				end
 			end
 		end
 
-		if not next(SharedItems) then
+		if table.getn(SharedItems) == 0 then
 			TmogFrameSharedItems:Hide()
 			return
 		end
@@ -1178,18 +1173,27 @@ function Tmog.PreviewButton_OnEnter(self)
 
 		local lastLine = _G["TmogTooltipTextLeft"..numLines]
 		if not (lastLine and lastLine:GetText()) then return end
-
-		lastLine:SetText(lastLine:GetText().."\n\n"..NORMAL.."ItemID: "..itemID.."|r")
+        local src = Tmog.GetItemSourceString(itemID)
+        if src ~= "" then
+		    lastLine:SetText(string.format("%s\n\n%sItemID: %d|r %s(%s)|r", lastLine:GetText(), NORMAL, itemID, GREY, src))
+        else
+		    lastLine:SetText(string.format("%s\n\n%sItemID: %d|r", lastLine:GetText(), NORMAL, itemID))
+        end
 		local displayGroup = Tmog.ItemDisplayGroup[itemID]
 		if displayGroup then
 			local duplicates = ""
 			local numDuplicates = 0
 			for _, id in pairs(Tmog.DisplayGroups[displayGroup]) do
-				local itemName, itemQuality, itemTexture = Tmog.CacheItem(id)
-				if itemName and id ~= itemID and (not TmogConfig.onlyUsable or Tmog.IsUsableItem(id)) then
+				local itemName, itemQuality = Tmog.CacheItem(id)
+				if itemName and id ~= itemID and (not TmogConfig.onlyUsable or Tmog.IsUsableItem(id)) and bit.band(TmogConfig.source, Tmog.GetItemSource(id)) ~= 0 then
 					numDuplicates = numDuplicates + 1
 					local _, _, _, color = GetItemQualityColor(itemQuality or 1)
-					duplicates = duplicates.."\n"..color..itemName.."|r"
+                    local src = Tmog.GetItemSourceString(id)
+                    if src ~= "" then
+                        duplicates = duplicates.."\n"..color..itemName.."|r "..GREY.."("..src..")|r"
+                    else
+                        duplicates = duplicates.."\n"..color..itemName.."|r"
+                    end
 				end
 			end
 			if numDuplicates > 0 then
@@ -1221,7 +1225,7 @@ function Tmog.PreviewButton_OnEnter(self)
 				for slot, itemID in pairs(outfitData) do
 					if type(itemID) == "number" then
 						local slotName = Tmog.InventorySlotToString[slot]
-						local itemName, itemQuality, itemTexture = Tmog.CacheItem(itemID)
+						local itemName, itemQuality = Tmog.CacheItem(itemID)
 						if itemName and slotName then
 							local _, _, _, color = GetItemQualityColor(itemQuality or 1)
 							local status = ""
@@ -1251,6 +1255,15 @@ function Tmog.PreviewButton_OnLeave(self)
 	end
 	TmogTooltip:Hide()
 	TmogTooltip.itemID = nil
+end
+
+function Tmog.PreviewButton_OnUpdate(self, elapsed)
+    self.elapsed = self.elapsed + elapsed
+    if self.elapsed < TOOLTIP_UPDATE_TIME then return end
+    self.elapsed = 0
+    if TmogTooltip:IsOwned(self) then
+        Tmog.PreviewButton_OnEnter(self)
+    end
 end
 
 local hidden = false
@@ -1293,8 +1306,10 @@ function Tmog.Search()
 		TmogFrameSharedItems:Hide()
 	end
 	if Tmog.currentTab == "ITEMS" and TmogFrameSearchBox:GetText() == "" and Tmog.currentSlot and Tmog.currentType then
+        TmogFrameTypeDropDown:Show()
 		Tmog.currentPage = Tmog.PagesMemory[Tmog.currentSlot][Tmog.currentType]
 	else
+        TmogFrameTypeDropDown:Hide()
 		Tmog.currentPage = 1
 	end
 	Tmog.UpdatePreviewsData()
@@ -1329,6 +1344,7 @@ function Tmog.SwitchTab(newTab)
 		else
 			Tmog.HidePreviews()
 			Tmog.HidePagination()
+            TmogFrameFiltersButton:Hide()
 		end
 
 	elseif newTab == "OUTFITS" then
@@ -1337,7 +1353,7 @@ function Tmog.SwitchTab(newTab)
 		TmogFrameTab2:Disable()
 		TmogFrameImportOutfitButton:Show()
 		TmogFrameTypeDropDown:Hide()
-		TmogFrameFiltersButton:Hide()
+		TmogFrameFiltersButton:Show()
 		Tmog.UpdatePreviewsData()
 		Tmog.UpdatePreviews()
 	end
@@ -1348,24 +1364,15 @@ end
 
 function Tmog.TypeDropDown_Initialize()
 	local types = Tmog.GetTypesForSlot(Tmog.currentSlot)
-	if not types then return end
-
 	local info = UIDropDownMenu_CreateInfo()
-	for _, type in pairs(types) do
+	for i = 1, table.getn(types) do
+        local type = types[i]
 		info.text = type
 		info.checked = Tmog.currentType == type
 		info.func = Tmog.SelectType
 		info.arg1 = type
-		if TmogConfig.onlyUsable then
-			if Tmog.classEquipTable[Tmog.playerClass][type] then
-				if not (not Tmog.canDualWeild and Tmog.currentSlot == 17 and type ~= L["Shields"] and type ~= L["Miscellaneous"]) then
-					UIDropDownMenu_AddButton(info)
-				end
-			end
-		else
-			UIDropDownMenu_AddButton(info)
-		end
-	end
+        UIDropDownMenu_AddButton(info)
+    end
 end
 
 function Tmog.Sort(a, b)
@@ -1385,22 +1392,30 @@ function Tmog.UpdatePreviewsData()
 	local searchStr = Tmog.strtrim(string.lower(TmogFrameSearchBox:GetText()))
 	local searching = searchStr ~= ""
 	if Tmog.currentTab == "ITEMS" then
-		if not (Tmog.currentSlot and Tmog.currentType) then return end
-		for i = table.getn(Tmog.ItemsSorted), 1, -1 do table.remove(Tmog.ItemsSorted, i) end
-		local collection = TMOG_CACHE[Tmog.currentSlot]
+		local curSlot = Tmog.currentSlot
+		local curType = Tmog.currentType
+		Tmog.wipe(Tmog.ItemsSorted)
+		if not (curSlot and curType) then Tmog.totalPages = 0; return end
+		local collection = TMOG_CACHE[curSlot]
 		if searching then
-			for type in pairs(Tmog.ItemDB[Tmog.currentSlot]) do
-				for itemID in pairs(Tmog.ItemDB[Tmog.currentSlot][type]) do
-					local itemName = Tmog.CacheItem(itemID)
+			for type in pairs(Tmog.ItemDB[curSlot]) do
+				for itemID, source in pairs(Tmog.ItemDB[curSlot][type]) do
+					local itemName, _, _, invType = Tmog.CacheItem(itemID)
 					if itemName then
 						if string.find(string.lower(itemName), searchStr, 1, true) then
+							local okInvType = Tmog.SlotAllowedInvTypes[curSlot][invType]
 							local insert = Tmog.Transmogable(itemID)
 							if not insert then
-								Tmog.debugprint(string.format("ItemDB contains not transmogable item %d slot %d type %s", itemID, Tmog.currentSlot, Tmog.currentType))
+								Tmog.debugprintf("ItemDB contains not transmogable item %d slot %d type '%s'", itemID, curSlot, curType)
+							end
+							if not okInvType then
+								insert = false
+								Tmog.debugprintf("ItemDB contains item %d with wrong invType '%s' slot %d", itemID, invType, curSlot)
 							end
 							if not TmogConfig.collected and collection[itemID] then insert = false end
 							if not TmogConfig.notCollected and not collection[itemID] then insert = false end
 							if TmogConfig.onlyUsable and not Tmog.IsUsableItem(itemID) then insert = false end
+                            if bit.band(TmogConfig.source, source) == 0 then insert = false end
 							if insert then table.insert(Tmog.ItemsSorted, itemID) end
 						end
 					elseif not TmogFrame.queueIDs[itemID] then
@@ -1409,17 +1424,23 @@ function Tmog.UpdatePreviewsData()
 				end
 			end
 		else
-			for k in pairs(SkipList) do SkipList[k] = nil end
-			for itemID in pairs(Tmog.ItemDB[Tmog.currentSlot][Tmog.currentType]) do
-				local itemName = Tmog.CacheItem(itemID)
+			Tmog.wipe(SkipList)
+			for itemID, source in pairs(Tmog.ItemDB[curSlot][curType]) do
+				local itemName, _, _, invType = Tmog.CacheItem(itemID)
 				if itemName then
+					local okInvType = Tmog.SlotAllowedInvTypes[curSlot][invType]
 					local insert = Tmog.Transmogable(itemID)
 					if not insert then
-						Tmog.debugprint(string.format("ItemDB contains not transmogable item %d slot %d type %s", itemID, Tmog.currentSlot, Tmog.currentType))
+						Tmog.debugprintf("ItemDB contains not transmogable item %d slot %d type '%s'", itemID, curSlot, curType)
+					end
+					if not okInvType then
+						insert = false
+						Tmog.debugprintf("ItemDB contains item %d with wrong invType '%s' slot %d", itemID, invType, curSlot)
 					end
 					if not TmogConfig.collected and collection[itemID] then insert = false end
 					if not TmogConfig.notCollected and not collection[itemID] then insert = false end
 					if TmogConfig.onlyUsable and not Tmog.IsUsableItem(itemID) then insert = false end
+                    if bit.band(TmogConfig.source, source) == 0 then insert = false end
 					local displayGroup = Tmog.ItemDisplayGroup[itemID]
 					if insert and displayGroup then
 						insert = not SkipList[displayGroup]
@@ -1434,11 +1455,20 @@ function Tmog.UpdatePreviewsData()
 		Tmog.totalPages = math.ceil(table.getn(Tmog.ItemsSorted) / Tmog.itemsPerPage)
 		table.sort(Tmog.ItemsSorted, Tmog.Sort)
 	elseif Tmog.currentTab == "OUTFITS" then
-		for i = table.getn(Tmog.OutfitsSorted), 1, -1 do table.remove(Tmog.OutfitsSorted, i) end
+		Tmog.wipe(Tmog.OutfitsSorted)
 		for i = 1, table.getn(TMOG_PLAYER_OUTFITS) do
 			local data = TMOG_PLAYER_OUTFITS[i]
 			if not searching or string.find(string.lower(data.name), searchStr, 1, true) then
-				table.insert(Tmog.OutfitsSorted, data)
+                local insert = true
+                local completed = true
+                for slot, id in pairs(data) do
+                    if tonumber(slot) then
+                        if not TMOG_CACHE[slot][id] then completed = false; break end
+                    end
+                end
+                if not TmogConfig.collected and completed then insert = false end
+                if not TmogConfig.notCollected and not completed then insert = false end
+				if insert then table.insert(Tmog.OutfitsSorted, data) end
 			end
 		end
 		Tmog.totalPages = math.ceil((table.getn(Tmog.OutfitsSorted) + 1) / Tmog.itemsPerPage)

@@ -96,6 +96,7 @@ function Tmog.HookTooltip(frame)
 
     for method, hook in pairs(TooltipMethods) do
         local original = frame[method]
+        local method, hook = method, hook
         frame[method] = function(self, a1, a2, a3)
             insideHook[self] = true
             local r1, r2, r3 = original(self, a1, a2, a3)
